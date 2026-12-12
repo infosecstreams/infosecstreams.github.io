@@ -339,6 +339,12 @@ function startHero(hero: HTMLElement) {
     el: conEl, reduce, sledRect,
     led: (i) => list[i]?.status ?? 'offline',
     share: (i) => (list[i]?.hours_30d ? Math.max(0.02, list[i]!.hours_30d! / maxH) : 0),
+    chassis: (i) => ({
+      kind: slots[i]?.type ?? 'pizza',
+      name: list[i] ? list[i]!.display_name || list[i]!.login : '',
+      font: getComputedStyle(namesEl.querySelector('.n') ?? namesEl).fontSize,
+      plate: { x: geo.name[0] / geo.w, w: geo.name[1] / geo.w, band: geo.band / (rects[i]?.h ?? geo.band) },
+    }),
     onOpen: (i) => { conKey = ''; select(-1); fill(i); conEl.querySelector('.con-tag')!.textContent = list[i]?.login ?? ''; },
     onShown: (i) => embed(i),
     onSlot: (i) => {
