@@ -1,8 +1,10 @@
 ---
 // Home hero: a terminal beside a server rack drawn by Rive's
-// low-level renderer. One sled per listed streamer, in random slots; its LED
-// is live status, its bar 30-day hours. Until the runtime has drawn (and with
-// JS off) the same rack shows as a static SVG, so nothing moves on load.
+// low-level renderer. 16 units of mixed 1U-4U chassis: whoever is live first,
+// then random active streamers (rack-layout.ts); a chassis's LED is live
+// status, its meter 30-day hours. Until the runtime has drawn (and with JS
+// off) the same rack shows as a static SVG of blank panels, so nothing moves
+// on load.
 import rackSvg from '../assets/rack.svg?raw';
 import geo from '../assets/rack.json';
 // Content-hashed URLs: cached for good (service worker, cache-first), fetched again only when they change.
@@ -38,14 +40,12 @@ const t = S.ui;
     <div class="rack-box" id="rack-box" style={`aspect-ratio:${geo.width}/${geo.height};--ring:${(geo.frame[1] / geo.height) * 100 - 0.8}% ${(geo.frame[0] / geo.width) * 100 - 0.8}%`} tabindex="0" role="application" aria-label={t.rackLabel}>
       <Fragment set:html={rackSvg} />
       <canvas id="rack-c" aria-hidden="true"></canvas>
-      <!-- Each sled's name plate (hero.ts fills them in); over the SVG and the canvas alike. -->
-      <div class="rack-names" aria-hidden="true">
-        {geo.sleds.map(([x, y]) => <span dir="auto" style={`left:${((x + geo.name[0]) / geo.width) * 100}%;top:${(y / geo.height) * 100}%;width:${(geo.name[1] / geo.width) * 100}%;height:${(geo.sledH / geo.height) * 100}%`}></span>)}
-      </div>
+      <!-- Each chassis's name plate and hours (hero.ts builds them per layout); over the SVG and the canvas alike. -->
+      <div class="rack-names" aria-hidden="true"></div>
     </div>
     <p class="sr" id="rack-say" aria-live="polite"></p>
     <!-- The console a clicked sled slides out as (console.ts); fixed over the window. -->
-    <div class="con" id="con" role="dialog" aria-modal="true" aria-labelledby="con-n" tabindex="-1" hidden data-ui={JSON.stringify({ ...S.streamer, close: t.close, allStats: t.allStats, livePlayer: t.livePlayer, copyLink: t.copyLink, linkCopied: t.linkCopied, hoursShort: t.hoursShort })}>
+    <div class="con" id="con" role="dialog" aria-modal="true" aria-labelledby="con-n" tabindex="-1" hidden data-ui={JSON.stringify({ ...S.streamer, close: t.close, moreLive: t.moreLive, allStats: t.allStats, livePlayer: t.livePlayer, copyLink: t.copyLink, linkCopied: t.linkCopied, hoursShort: t.hoursShort })}>
       <div class="con-bg"></div>
       <div class="con-floor" aria-hidden="true"></div>
       <canvas aria-hidden="true"></canvas>
@@ -53,6 +53,8 @@ const t = S.ui;
         <div class="sled-top"></div><div class="sled-l"></div><div class="sled-r"></div>
         <div class="con-sf"><canvas></canvas><div class="con-tag"></div></div>
       </div>
+      <!-- the clicked chassis, as it was in the rack, before it becomes the drawer front -->
+      <div class="con-ch" aria-hidden="true"><canvas></canvas><span class="con-cn" dir="auto"></span></div>
       <div class="con-lid">
         <div class="con-back" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div class="con-face">

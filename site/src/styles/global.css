@@ -87,7 +87,8 @@ input, select, button { font: inherit; color: inherit; }
   .cols .c-hours .sm { display: inline; }
   .cols .c-hours { padding-inline-end: 0.5rem; }
   .term-body { height: 8rem; }
-  .rack-box { width: min(100%, 230px); margin-inline: auto; }
+  /* wide enough for the name plates (they hide under 320px) */
+  .rack-box { width: min(100%, 340px); margin-inline: auto; }
   .top-in { height: auto; flex-wrap: wrap; padding-top: 0.6rem; }
   .top nav { order: 3; flex-basis: 100%; height: 2.6rem; margin-inline: -0.6rem; }
   .langs { margin-inline-start: auto; }
@@ -138,11 +139,13 @@ input, select, button { font: inherit; color: inherit; }
 /* keyboard focus: a ring that hugs the cabinet (rack.json's frame), not the box */
 .rack-box::after { content: ""; position: absolute; inset: var(--ring); border: 1px solid var(--led); border-radius: 3px; opacity: 0; pointer-events: none; }
 .rack-box:focus-visible::after { opacity: 1; }
-/* name plates on the sleds */
-.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 1.5cqw/1 var(--mono); letter-spacing: 0.03em; color: #6c7075; white-space: nowrap; pointer-events: none; z-index: 1; }
-.rack-names span.on { color: var(--bone); }
-.rack-names span.pre { color: var(--silver); }
-@container (max-width: 440px) { .rack-names { display: none; } }
+/* name plates on the chassis, and the hours beside each meter */
+.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 3cqw/1 var(--mono); letter-spacing: 0.01em; color: var(--steel); white-space: nowrap; pointer-events: none; z-index: 1; }
+.rack-names .n { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.rack-names .n.on { color: var(--bone); }
+.rack-names .n.pre { color: var(--silver); }
+.rack-names .h { justify-content: flex-end; font-size: 2.1cqw; color: #6c7075; }
+@container (max-width: 320px) { .rack-names { display: none; } }
 .rack-box > svg, .rack-box > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .rack-box canvas { opacity: 0; transition: opacity 0.4s; }
 .rack-box.rive-on canvas { opacity: 1; }
@@ -188,7 +191,13 @@ input, select, button { font: inherit; color: inherit; }
 .con-floor { position: absolute; height: 60px; border-radius: 50%; background: radial-gradient(closest-side, rgb(0 0 0 / 0.75), transparent); opacity: 0; pointer-events: none; }
 .con-tag { position: absolute; display: flex; align-items: center; padding: 0 0.7em; font: 500 clamp(9px, 0.35vw + 6px, 12px)/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: #6f7378; text-shadow: 0 1px 0 rgb(0 0 0 / 0.8); white-space: nowrap; overflow: hidden; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
 .con.drawn .con-tag { opacity: 1; }
-.con:not(.drawn) .con-sled, .con:not(.drawn) .con-floor { display: none; }
+.con:not(.drawn) .con-sled, .con:not(.drawn) .con-floor, .con:not(.drawn) .con-ch { display: none; }
+/* the clicked chassis leaving the rack (console.ts sizes it; its canvas stretches as it morphs) */
+.con-ch { position: absolute; opacity: 0; pointer-events: none; }
+.con-ch canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.con-cn { position: absolute; top: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-family: var(--mono); font-weight: 500; letter-spacing: 0.01em; color: var(--steel); }
+.con-cn.on { color: var(--bone); }
+.con-cn.pre { color: var(--silver); }
 .con-scr { position: absolute; inset: var(--b) var(--b) var(--chin); border: 1px solid #050607; border-radius: 2px; box-shadow: 0 0 0 1px #2e3338, inset 0 2px 8px rgb(0 0 0 / 0.65); container-type: inline-size; display: flex; flex-direction: column; padding: clamp(0.75rem, 2vw, 1.5rem) clamp(0.85rem, 2.4vw, 1.75rem) clamp(0.6rem, 1.6vw, 1.1rem); font: clamp(12px, 0.3vw + 10px, 14.5px)/1.5 var(--mono); color: var(--silver); pointer-events: none; background: radial-gradient(120% 80% at 50% 0%, rgb(0 216 146 / calc(var(--on, 0) * 0.06)), transparent 60%), #07090c; }
 /* glass: a faint sheen across the top corner */
 .con-scr::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(160deg, rgb(255 255 255 / 0.035), transparent 32%); }

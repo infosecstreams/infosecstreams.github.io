@@ -8,6 +8,11 @@
 //    perspective, so the lid is a CSS 3D panel (front: bezel and screen with
 //    the streamer's card and player; back: the lid's shell).
 //
+// The chassis that was clicked comes out first at its own size and face (a
+// 1U pizza box or a 4U tower alike): a layer drawn from its chassis artboard,
+// which fades into the drawer front as the sled travels and takes the
+// console's shape.
+//
 // Motion is two springs, not a timeline, so it never stops dead and can turn
 // around mid-flight: `fly` carries the drawer from its slot to the middle of
 // the window, `unfold` pulls the deck out and swings the lid up (a little past
@@ -26,6 +31,7 @@ interface Opts {
   onOpen(i: number): void;               // fill the screen
   onShown(i: number): void;              // fully open and settled
   onSlot(i: number): void;               // the rack shows sled i's slot empty (-1: back in)
+  chassis(i: number): { kind: string; name: string; font: string; plate: { x: number; w: number; band: number } };
   reduce: MediaQueryList;
 }
 interface Spring { x: number; v: number; t: number }
@@ -47,6 +53,11 @@ export function makeConsole(o: Opts) {
   const sf = sled.querySelector<HTMLElement>('.con-sf')!;
   const fcv = sf.querySelector<HTMLCanvasElement>('canvas')!;
   const [faceT, faceL, faceR] = ['.sled-top', '.sled-l', '.sled-r'].map((q) => sled.querySelector<HTMLElement>(q)!);
+  // the chassis as it was in the rack: its own artboard, and its name plate
+  const ch = el.querySelector<HTMLElement>('.con-ch')!;
+  const ccv = ch.querySelector<HTMLCanvasElement>('canvas')!;
+  const cname = ch.querySelector<HTMLElement>('.con-cn')!;
+  let file: RvFile | null = null, crend: RvRenderer | null = null, cab: RvArtboard | null = null;
 
   let rt: RvRuntime | null = null, ab: RvArtboard | null = null, rend: RvRenderer | null = null, frend: RvRenderer | null = null, mat: RvMat | null = null;
   const N: Record<string, RvNode> = {};
@@ -149,6 +160,13 @@ export function makeConsole(o: Opts) {
     const X = lerp(S.x - S.w / L.W * L.ew, left, u), Y = lerp(S.y, top, u);
     sled.style.transform = `translate3d(${(X - left).toFixed(2)}px, ${(Y - top).toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
     sf.style.transform = `translateZ(${dz.toFixed(2)}px)`;
+    // the chassis over the drawer front: exactly its slot at first, then it
+    // takes the front's shape while it fades out (no scale: the name stays true)
+    const cs = ch.style;
+    cs.left = `${(X + L.ew * sx).toFixed(2)}px`; cs.top = `${Y.toFixed(2)}px`;
+    cs.width = `${(L.W * sx).toFixed(2)}px`; cs.height = `${(L.FH * sy).toFixed(2)}px`;
+    cs.transform = `translateZ(${dz.toFixed(2)}px)`;
+    cs.opacity = (1 - smooth(0.25, 0.65, u)).toFixed(3);
     const deep = dz > 0.5;
     for (const f of [faceT, faceL, faceR]) f.style.display = deep ? '' : 'none';
     if (deep) {
@@ -234,6 +252,32 @@ export function makeConsole(o: Opts) {
   }
   function go() { lid.style.willChange = 'transform'; if (running) return; running = true; prev = 0; raf(frame); }
 
+  // Draw the clicked chassis once, at its size in the rack, with its LEDs and meter.
+  function paintChassis(i: number) {
+    if (!rt || !file || !crend || !mat) return;
+    const c = o.chassis(i), S = o.sledRect(i);
+    try {
+      cab?.delete?.();
+      cab = file.artboardByName(c.kind);
+      const st = o.led(i), share = o.share(i), lit = share > 0 ? Math.max(1, Math.round(share * 10)) : 0;
+      const set = (n: string, v: number) => { try { const k = cab!.node(n); if (k) k.scaleX = k.scaleY = v; } catch { /* blank, more */ } };
+      set('on', st === 'online' ? 1 : 0); set('pre', st === 'prelive' ? 1 : 0);
+      for (let k = 0; k < 10; k++) set(`mi${k}`, k < lit ? 1 : 0);
+      cab.advance(0);
+      const w = Math.max(1, Math.round(S.w * L.dpr)), h = Math.max(1, Math.round(S.h * L.dpr));
+      ccv.width = w; ccv.height = h;
+      const b = cab.bounds;
+      crend.clear(); crend.save();
+      mat.xx = w / (b.maxX - b.minX); mat.xy = 0; mat.yx = 0; mat.yy = h / (b.maxY - b.minY); mat.tx = 0; mat.ty = 0;
+      crend.transform(mat); cab.draw(crend); crend.restore(); crend.flush();
+    } catch (e) { console.warn('chassis not drawn', e); }
+    cname.textContent = c.name;
+    cname.className = `con-cn ${o.led(i) === 'online' ? 'on' : o.led(i) === 'prelive' ? 'pre' : ''}`;
+    const ns = cname.style;
+    ns.left = `${c.plate.x * 100}%`; ns.width = `${c.plate.w * 100}%`; ns.height = `${c.plate.band * 100}%`; ns.fontSize = c.font;
+    ch.style.opacity = '1';
+  }
+
   // ---- open / close ----
   function open(i: number) {
     if (idx >= 0) return;
@@ -242,6 +286,7 @@ export function makeConsole(o: Opts) {
     el.classList.toggle('drawn', !!rt);
     layout();
     if (!rt) el.style.perspectiveOrigin = `${L.cx + L.W / 2}px ${L.cy + L.LH * 0.45}px`;
+    paintChassis(i);
     o.onOpen(i); o.onSlot(i);
     prevFocus = document.activeElement;
     el.focus({ preventScroll: true });
@@ -267,6 +312,7 @@ export function makeConsole(o: Opts) {
   }
   function finish() {
     running = false; closing = false; shown = false;
+    ch.style.opacity = '0';
     el.hidden = true; el.classList.remove('lit', 'fade', 'drawn');
     fly.x = unf.x = fly.v = unf.v = 0;
     scr.innerHTML = '';                        // stops a playing stream
@@ -304,13 +350,15 @@ export function makeConsole(o: Opts) {
     get index() { return idx; },
     get busy() { return idx >= 0; },
     // Hand over the runtime once it is up; from then on the drawer is drawn.
-    attach(r: RvRuntime, file: RvFile) {
+    attach(r: RvRuntime, file_: RvFile) {
       try {
-        ab = file.artboardByName('Console');
+        ab = file_.artboardByName('Console');
         for (const n of NAMES) N[n] = ab.node(n);
         rend = r.makeRenderer(cv, false);
         frend = r.makeRenderer(fcv, false);
+        crend = r.makeRenderer(ccv, false);
         mat = new r.Mat2D();
+        file = file_;
         rt = r;
       } catch (e) { rt = null; console.warn('Rive console unavailable; CSS fallback.', e); }
     },
