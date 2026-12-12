@@ -1,7 +1,8 @@
 import { SESSIONS } from './sessions';
 import { makeConsole } from './console';
 import { heatmap } from '../lib/streamer-render';
-import type { RiveGlobal, RvArtboard, RvNode, RvRenderer, RvRuntime, RvSM } from './rv';
+import { layoutRack, liveKey, type Chassis, type Slot } from './rack-layout';
+import type { RiveGlobal, RvArtboard, RvFile, RvMat, RvNode, RvRenderer, RvRuntime, RvSM } from './rv';
 // Home hero: the rack, drawn with Rive's low-level renderer (the rivekit route:
 // RuntimeLoader -> rt.load -> artboardByName -> StateMachineInstance ->
 // makeRenderer, and we draw every frame ourselves). The high-level Rive() API
@@ -9,17 +10,23 @@ import type { RiveGlobal, RvArtboard, RvNode, RvRenderer, RvRuntime, RvSM } from
 // 2.51.0, vendored; rack.riv comes from scripts/rive/build_rack.py. All three
 // ship with content-hashed URLs (data-rive), so browsers keep them across deploys.
 //
-// One sled per listed streamer, in a random slot. live.ts sends the data in a
-// 'streams' event; this script lights LEDs, sizes bars, follows the cursor and
-// prints the record for the sled under it into the terminal (real text).
-// Clicking a sled slides it out of the rack as a console that fills most of
-// the window (console.ts); the streamer's card shows on its screen.
+// A 16U rack of mixed 1U-4U chassis: whoever is live first, then random active
+// streamers (rack-layout.ts). live.ts sends the data in a 'streams' event;
+// this script lays the rack out, draws one chassis artboard per slot, lights
+// LEDs and meters, follows the cursor and prints the record for the chassis
+// under it into the terminal (real text). Clicking a chassis slides it out of
+// the rack as a console that fills most of the window (console.ts); the
+// streamer's card shows on its screen.
 
 interface Streamer {
   login: string; display_name?: string; status: 'online' | 'prelive' | 'offline';
   title?: string; category?: string; language?: string; viewers?: number; started_at?: string; hours_30d?: number; prelive_since?: string;
 }
-interface Geo { width: number; height: number; sledW: number; sledH: number; sleds: [number, number][] }
+interface Geo {
+  width: number; height: number; frame: number[]; x: number; y0: number; w: number; unit: number; budget: number; band: number;
+  name: [number, number]; hours: [number, number]; led: [number, number]; seg: [number, number, number, number, number]; units: Record<Chassis, number>;
+}
+interface Rect { x: number; y: number; w: number; h: number }
 
 const hero = document.getElementById('hero');
 if (hero) startHero(hero);
@@ -33,30 +40,52 @@ function startHero(hero: HTMLElement) {
   const esc = (s = '') => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   // ---- data ----
-  // Each streamer gets a random sled the first time it is seen and keeps it
-  // while the page is open (so the rack doesn't read as a ranking).
+  // all: every streamer (the terminal, events). slots: the rack's layout;
+  // list[i] is the streamer in slot i (none for blank panels and the +N
+  // plate), rects[i] its box in artboard units.
+  let all: Streamer[] = [];
+  let slots: Slot<Streamer>[] = [];
   let list: (Streamer | undefined)[] = [];
+  let rects: Rect[] = [];
   let maxH = 1;
-  const slotOf = new Map<string, number>();
-  const free = [...geo.sleds.keys()];
-  for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [free[i], free[j]] = [free[j], free[i]]; }
+  // Filler order: drawn once per page load, so the rack doesn't reshuffle on every poll.
+  const ranks = new Map<string, number>();
+  const rank = (l: string) => { const k = l.toLowerCase(); let r = ranks.get(k); if (r == null) { r = Math.random(); ranks.set(k, r); } return r; };
+  // Pinned: a shared link (?s=) or `open` for someone not in the rack. Kept for the page visit.
+  const pinned: string[] = [];
+  let layoutKey = '', pendingLayout = false;
+  const indexOf = (login: string) => list.findIndex((s) => s?.login.toLowerCase() === login.toLowerCase());
   type Detail = { ok: boolean; streamers: Streamer[] };
   document.addEventListener('streams', (e) => onStreams((e as CustomEvent<Detail>).detail));
   // live.ts may have sent its first data before this script started listening.
   queueMicrotask(() => { const d = (window as unknown as { __streams?: Detail }).__streams; if (d && !list.length) onStreams(d); });
+  // Lay the rack out again only when who is live (or pinned) changes, and
+  // never under an open console: then it waits until the console closes.
+  function relayout() {
+    pendingLayout = false;
+    layoutKey = liveKey(all, pinned);
+    slots = layoutRack(all, geo.budget, rank, pinned);
+    list = slots.map((x) => x.s);
+    rects = slots.map((x) => ({ x: geo.x, y: geo.y0 + x.at * geo.unit, w: geo.w, h: x.u * geo.unit - 2 }));
+    sel = -1;
+    buildPlates(); buildInstances(); paintNodes(); kick();
+  }
+  function pin(login: string) {
+    const k = login.toLowerCase();
+    if (pinned.includes(k) || !all.some((s) => s.login.toLowerCase() === k)) return;
+    pinned.push(k);
+    if (con.busy) pendingLayout = true; else relayout();
+  }
   function onStreams(d: Detail) {
-    list = new Array(geo.sleds.length);
-    // More streamers than sleds: the one in a shared link (?s=) gets a sled
-    // first, then whoever is live, then by 30-day hours (the list's order).
-    const rank = (x: Streamer) => (x.login.toLowerCase() === deep ? 0 : x.status === 'online' ? 1 : x.status === 'prelive' ? 2 : 3);
-    const order = d.streamers.map((x, i) => [x, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
-    for (const s of order) {
-      const id = s.login.toLowerCase();
-      let k = slotOf.get(id);
-      if (k == null) { k = free.shift(); if (k == null) continue; slotOf.set(id, k); }
-      list[k] = s;
+    all = d.streamers;
+    maxH = Math.max(1, ...all.map((s) => s.hours_30d ?? 0));
+    if (deep && all.some((s) => s.login.toLowerCase() === deep) && !pinned.includes(deep)) pinned.push(deep);
+    if (!slots.length || liveKey(all, pinned) !== layoutKey) {
+      if (con.busy) pendingLayout = true; else relayout();
     }
-    maxH = Math.max(1, ...list.map((s) => s?.hours_30d ?? 0));
+    // the same streamers, new figures
+    const by = new Map(all.map((s) => [s.login.toLowerCase(), s]));
+    list = list.map((s) => (s ? by.get(s.login.toLowerCase()) ?? s : s));
     paintNodes();
     // the card on an open console follows the live data (not while a player runs)
     const s = con && con.index >= 0 ? list[con.index] : undefined;
@@ -65,8 +94,8 @@ function startHero(hero: HTMLElement) {
     kick();
     // A shared link (?s=<login>) opens that streamer's console once the data is in.
     if (deep) {
-      const i = slotOf.get(deep); deep = '';
-      if (i != null && list[i]) { go(); void Promise.race([riveReady, sleep(1500)]).then(() => { if (!con.busy) con.open(i); }); }
+      const i = indexOf(deep); deep = '';
+      if (i >= 0) { go(); void Promise.race([riveReady, sleep(1500)]).then(() => { if (!con.busy) con.open(i); }); }
     }
   }
   let deep = (new URLSearchParams(location.search).get('s') ?? '').trim().toLowerCase();
@@ -163,12 +192,15 @@ function startHero(hero: HTMLElement) {
     const b = box.getBoundingClientRect(), s = Math.min(b.width / geo.width, b.height / geo.height);
     return [(e.clientX - b.left - (b.width - geo.width * s) / 2) / s, (e.clientY - b.top - (b.height - geo.height * s) / 2) / s];
   };
-  const hit = (x: number, y: number) => geo.sleds.findIndex(([sx, sy]) => x >= sx && x <= sx + geo.sledW && y >= sy - 1 && y <= sy + geo.sledH + 1);
+  const hit = (x: number, y: number) => rects.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y - 1 && y <= r.y + r.h + 1);
+  const isMore = (i: number) => slots[i]?.type === 'more';
+  // The +N plate: the rest of who's live is in the Live now panel.
+  const toLive = () => document.getElementById('live-sec')?.scrollIntoView({ behavior: reduce.matches ? 'auto' : 'smooth', block: 'start' });
   function select(i: number) {
     if (i === sel) return;
     sel = i;
     kick();
-    box.style.cursor = i >= 0 && list[i] ? 'pointer' : '';
+    box.style.cursor = i >= 0 && (list[i] || isMore(i)) ? 'pointer' : '';
     if (interactive) return;               // typing in the terminal: pointing doesn't take it over
     if (i >= 0 && list[i]) showStreamer(list[i]!); else backToSession();
   }
@@ -299,7 +331,8 @@ function startHero(hero: HTMLElement) {
   const sledRect = (i: number) => {
     const b = box.getBoundingClientRect(), s = Math.min(b.width / geo.width, b.height / geo.height);
     const ox = b.left + (b.width - geo.width * s) / 2, oy = b.top + (b.height - geo.height * s) / 2;
-    return { x: ox + geo.sleds[i][0] * s, y: oy + geo.sleds[i][1] * s, w: geo.sledW * s, h: geo.sledH * s };
+    const r = rects[i];
+    return { x: ox + r.x * s, y: oy + r.y * s, w: r.w * s, h: r.h * s };
   };
   let slot = -1;   // the sled whose slot shows empty while it is out
   const con = makeConsole({
@@ -308,7 +341,10 @@ function startHero(hero: HTMLElement) {
     share: (i) => (list[i]?.hours_30d ? Math.max(0.02, list[i]!.hours_30d! / maxH) : 0),
     onOpen: (i) => { conKey = ''; select(-1); fill(i); conEl.querySelector('.con-tag')!.textContent = list[i]?.login ?? ''; },
     onShown: (i) => embed(i),
-    onSlot: (i) => { slot = i; paintHole(); paintNames(); kick(); setUrl(i >= 0 ? list[i]?.login.toLowerCase() ?? null : null); },
+    onSlot: (i) => {
+      slot = i; paintHole(); paintNames(); kick(); setUrl(i >= 0 ? list[i]?.login.toLowerCase() ?? null : null);
+      if (i < 0 && pendingLayout) relayout();
+    },
   });
 
   // The open console's address: ?s=<login>, so it can be shared (and Back/reload keeps it).
@@ -340,12 +376,12 @@ function startHero(hero: HTMLElement) {
     say.textContent = `${s.display_name || s.login}: ${st}. ${f('h30')}: ${f('hoursShort', { n: hoursF.format(s.hours_30d ?? 0) })}`;
   }
   function move(d: number) {
-    const n = geo.sleds.length;
+    const n = slots.length;
     let i = sel;
     if (i < 0) i = d > 0 ? -1 : n;
     do { i += d; } while (i >= 0 && i < n && !list[i]);
     if (i < 0 || i >= n) {
-      // past the end of a row or column: wrap to the first/last streamer
+      // past the top or bottom: wrap to the first/last streamer
       i = d > 0 ? list.findIndex(Boolean) : n - 1 - [...list].reverse().findIndex(Boolean);
     }
     if (i < 0 || i >= n || !list[i]) return;
@@ -353,8 +389,8 @@ function startHero(hero: HTMLElement) {
   }
   box.addEventListener('keydown', (e) => {
     if (con.busy) return;
-    const d = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: 2, ArrowUp: -2 } as Record<string, number>)[e.key];
-    if (d) { e.preventDefault(); go(); move(document.documentElement.dir === 'rtl' && Math.abs(d) === 1 ? -d : d); return; }
+    const d = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 } as Record<string, number>)[e.key];
+    if (d) { e.preventDefault(); go(); move(d); return; }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); select(-1); move(e.key === 'Home' ? 1 : -1); return; }
     if ((e.key === 'Enter' || e.key === ' ') && sel >= 0 && list[sel]) { e.preventDefault(); con.open(sel); }
   });
@@ -372,6 +408,7 @@ function startHero(hero: HTMLElement) {
     if (con.busy) return;
     const [x, y] = toArt(e as PointerEvent);
     const i = hit(x, y);
+    if (isMore(i)) { toLive(); return; }
     if (i >= 0 && list[i]) {
       // the runtime is usually on its way by now (pointing at the rack starts it): give it a moment
       if (booting && !rt) void Promise.race([riveReady, sleep(400)]).then(() => { if (!con.busy) con.open(i); });
@@ -395,7 +432,7 @@ function startHero(hero: HTMLElement) {
   const who = (s: { display_name?: string; login: string }) => s.display_name || s.login;
   async function events(n: number): Promise<string[]> {
     const ev: [number, string, string][] = [];
-    for (const s of list) {
+    for (const s of all) {
       if (s?.status === 'online' && s.started_at) ev.push([Date.parse(s.started_at), `${who(s)} went live${s.title ? `: ${s.title}` : ''}`, 'ok']);
       if (s?.status === 'prelive' && s.prelive_since) ev.push([Date.parse(s.prelive_since), `${who(s)} is getting ready`, '']);
     }
@@ -417,7 +454,7 @@ function startHero(hero: HTMLElement) {
   let hpos = 0, idleBack = 0;
   const out = (l: string, cls = '') => `<p class="out ${cls}">${esc(l)}</p>`;
   const sayOut = (ls: string[]) => { if (termSay) termSay.textContent = ls.map((l) => l.replace(/<[^>]+>/g, '')).join('\n'); };
-  const streamers = () => list.filter((s): s is Streamer => !!s);
+  const streamers = () => all;
   const rosterLogins = () => [...new Set([...app.querySelectorAll<HTMLElement>('li[data-login]')].map((li) => li.dataset.login!))];
   function find(q: string) {
     const k = q.trim().toLowerCase().replace(/^@/, '');
@@ -429,7 +466,7 @@ function startHero(hero: HTMLElement) {
   const pad = (s: string, n: number) => (s.length >= n ? `${s.slice(0, n - 1)} ` : s + ' '.repeat(n - s.length));
   const HELP: [string, string][] = [
     ['ls', "who's live, and who's getting ready"], ['top [n]', 'most hours streamed, last 30 days'],
-    ['whois <name>', "a streamer's record"], ['open <name>', 'slide their sled out of the rack'],
+    ['whois <name>', "a streamer's record"], ['open <name>', 'slide their server out of the rack'],
     ['page <name>', 'go to their stats page'], ['next', 'next streams on a proven schedule'],
     ['tail', 'recent events: went live, raids'], ['raids', 'raids, last 90 days'],
     ['stats', 'the community, last 30 days'], ['sort hours|name', 'sort the list below'],
@@ -463,9 +500,11 @@ function startHero(hero: HTMLElement) {
       }
       case 'open': case 'ssh': case 'console': {
         const s = find(arg);
-        const i = s ? slotOf.get(s.login.toLowerCase()) : undefined;
         if (!s) return [out(`open: ${arg || '<name>'}: no such streamer on the list`, 'bad')];
-        if (i == null) return [out(`${who(s)} has no sled in the rack right now. try: page ${s.login}`)];
+        // not in the rack: they join it at the top for this visit
+        if (indexOf(s.login) < 0) pin(s.login);
+        const i = indexOf(s.login);
+        if (i < 0) return [out(`${who(s)} has no sled in the rack right now. try: page ${s.login}`)];
         setTimeout(() => { cmdIn?.blur(); con.open(i); }, 250);
         return [out(`sliding out ${who(s)}…`, 'ok')];
       }
@@ -584,73 +623,105 @@ function startHero(hero: HTMLElement) {
   });
 
   // ---- Rive (low-level) ----
-  let rt: RvRuntime | null = null, ab: RvArtboard | null = null, sm: RvSM | null = null, renderer: RvRenderer | null = null;
-  const nodes: { on: RvNode; pre: RvNode; bar: RvNode }[] = [];
-  let selNode: RvNode, selBar: RvNode, scanNode: RvNode;
-  let conNode: RvNode, holeNode: RvNode;
-  // The slot a sled left while it is out as the console: empty, in the canvas
-  // and on the static rack.
+  // Artboards: 'Rack' (the cabinet), one instance of a chassis artboard per
+  // slot, and 'RackFx' over them (hole, scan line, selection).
+  let rt: RvRuntime | null = null, file: RvFile | null = null, ab: RvArtboard | null = null, sm: RvSM | null = null, renderer: RvRenderer | null = null;
+  let fx: RvArtboard | null = null, fxSm: RvSM | null = null, mat: RvMat | null = null;
+  interface Inst { ab: RvArtboard; on?: RvNode; pre?: RvNode; mi: RvNode[] }
+  let inst: Inst[] = [];
+  const FX: Record<string, RvNode> = {};
+  const FX_NAMES = ['sel', 'sT', 'sB', 'sL', 'sR', 'k0', 'k1', 'k2', 'k3', 'scan', 'holeG', 'hole', 'holeEdge'];
+  const R = (n: string, x: number, y: number, w: number, h: number) => { const k = FX[n]; k.x = x; k.y = y; k.scaleX = w; k.scaleY = h; };
+  function buildInstances() {
+    if (!file) return;
+    for (const x of inst) x.ab.delete?.();
+    inst = slots.map((sl) => {
+      const a = file!.artboardByName(sl.type);
+      const live = sl.type !== 'blank' && sl.type !== 'more';
+      return { ab: a, on: live ? a.node('on') : undefined, pre: live ? a.node('pre') : undefined, mi: live ? [...Array(10).keys()].map((k) => a.node(`mi${k}`)) : [] };
+    });
+  }
+  // The selection bracket, around a w x h box (its origin is the box's corner).
+  function selBox(w: number, h: number) {
+    R('sT', -3, -3, w + 6, 1); R('sB', -3, h + 2, w + 6, 1); R('sL', -3, -3, 1, h + 6); R('sR', w + 2, -3, 1, h + 6);
+    R('k0', -4.5, -4.5, 3, 3); R('k1', w + 1.5, -4.5, 3, 3); R('k2', -4.5, h + 1.5, 3, 3); R('k3', w + 1.5, h + 1.5, 3, 3);
+  }
+  // The slot a chassis left while it is out as the console: empty, in the
+  // canvas and on the static rack.
   function paintHole() {
-    if (ab) {
-      conNode.scaleX = conNode.scaleY = slot >= 0 ? 1 : 0;
-      if (slot >= 0) { holeNode.x = geo.sleds[slot][0]; holeNode.y = geo.sleds[slot][1]; }
+    if (fx) {
+      FX.holeG.scaleX = FX.holeG.scaleY = slot >= 0 ? 1 : 0;
+      if (slot >= 0) { const r = rects[slot]; R('holeEdge', r.x, r.y, r.w, r.h); R('hole', r.x + 1, r.y + 1, r.w - 2, r.h - 2); }
     }
-    const svg = box.querySelector('svg');
-    let r = svg?.querySelector<SVGRectElement>('#r-hole');
-    if (svg && !r) {
-      r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      r.id = 'r-hole'; r.setAttribute('fill', '#050608'); r.setAttribute('stroke', '#2a2d31');
-      r.setAttribute('width', String(geo.sledW)); r.setAttribute('height', String(geo.sledH));
-      svg.appendChild(r);
-    }
-    if (r) {
-      r.setAttribute('visibility', slot >= 0 ? 'visible' : 'hidden');
-      if (slot >= 0) { r.setAttribute('x', String(geo.sleds[slot][0])); r.setAttribute('y', String(geo.sleds[slot][1])); }
-    }
+    paintSvg();
   }
   // Frames are drawn only while something changes: a pointer move, new data, a
   // glide still settling, or the scan sweep. Otherwise the page is idle.
   let pending = false;
   function kick() { if (rt && !pending) { pending = true; prev = 0; rt.requestAnimationFrame(loop); } }
-  const cur = { x: 0, y: 0, s: 0, bar: 0 };
+  const cur = { x: 0, y: 0, w: 0, h: 0, s: 0 };
 
-  // Before the runtime loads, the static SVG rack shows the same LEDs and bars.
-  const plates = [...box.querySelectorAll<HTMLElement>('.rack-names span')];
+  // Name plates (and the hours beside the meter) are HTML over the rack, so
+  // they stay crisp and real text. One pair per slot, rebuilt with the layout.
+  const namesEl = box.querySelector<HTMLElement>('.rack-names')!;
+  let plates: { n: HTMLElement; h?: HTMLElement }[] = [];
+  const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+  function buildPlates() {
+    namesEl.textContent = '';
+    plates = rects.map((r, i) => {
+      const at = (cls: string, x: number, w: number) => {
+        const el = document.createElement('span');
+        el.className = cls; el.dir = 'auto';
+        Object.assign(el.style, { left: pct(r.x + x, geo.width), top: pct(r.y, geo.height), width: pct(w, geo.width), height: pct(geo.band, geo.height) });
+        namesEl.appendChild(el);
+        return el;
+      };
+      const t = slots[i].type;
+      if (t === 'blank') return { n: document.createElement('span') };
+      return { n: at('n', geo.name[0], geo.name[1]), h: t === 'more' ? undefined : at('h', geo.hours[0], geo.hours[1]) };
+    });
+    paintNames();
+  }
+  const hoursText = (h?: number) => (!h ? '' : `${h >= 10 ? Math.round(h) : Math.round(h * 10) / 10}h`);
   function paintNames() {
-    plates.forEach((el, i) => {
-      const s = i === slot ? undefined : list[i];
-      const name = s ? s.display_name || s.login : '';
-      if (el.textContent !== name) el.textContent = name;
-      el.className = s?.status === 'online' ? 'on' : s?.status === 'prelive' ? 'pre' : '';
+    plates.forEach((p, i) => {
+      const sl = slots[i], s = i === slot ? undefined : list[i];
+      const name = sl?.type === 'more' ? f('moreLive', { n: sl.more ?? 0 }) : s ? s.display_name || s.login : '';
+      if (p.n.textContent !== name) p.n.textContent = name;
+      const cls = `n ${sl?.type === 'more' || s?.status === 'online' ? 'on' : s?.status === 'prelive' ? 'pre' : ''}`;
+      if (p.n.className !== cls) p.n.className = cls;
+      if (p.h) { const h = s ? hoursText(s.hours_30d) : ''; if (p.h.textContent !== h) p.h.textContent = h; }
     });
   }
+  const lit = (s?: Streamer) => (s?.hours_30d ? Math.max(1, Math.round((s.hours_30d / maxH) * 10)) : 0);
+  // Before the runtime loads (or without it), the static SVG rack shows the
+  // same chassis, LEDs and meters: <use> of each chassis symbol.
   function paintSvg() {
     paintNames();
-    const svg = box.querySelector('svg');
-    if (!svg) return;
-    for (let i = 0; i < geo.sleds.length; i++) {
+    const g = box.querySelector('svg #r-slots');
+    if (!g) return;
+    const [lx, ly] = geo.led, [sx, sy, sw, sh, sg] = geo.seg;
+    g.innerHTML = slots.map((sl, i) => {
+      const r = rects[i];
+      if (i === slot) return `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#050608" stroke="#2a2d31"/>`;
       const s = list[i];
-      const show = (id: string, on: boolean) => svg.getElementById(id)?.setAttribute('visibility', on ? 'visible' : 'hidden');
-      show(`r-on${i}`, s?.status === 'online');
-      show(`r-pre${i}`, s?.status === 'prelive');
-      const bar = svg.getElementById(`r-bar${i}`) as SVGRectElement | null;
-      if (bar) {
-        bar.dataset.w ??= bar.getAttribute('width')!;
-        const share = s?.hours_30d ? Math.max(0.02, s.hours_30d / maxH) : 0;
-        bar.setAttribute('width', String(Number(bar.dataset.w) * share));
-        bar.setAttribute('visibility', share ? 'visible' : 'hidden');
-      }
-    }
+      let out = `<use href="#c-${sl.type}" x="${r.x}" y="${r.y}"/>`;
+      if (s?.status === 'online') out += `<circle cx="${r.x + lx}" cy="${r.y + ly}" r="6" fill="#00d892" fill-opacity="0.235"/><circle cx="${r.x + lx}" cy="${r.y + ly}" r="2.5" fill="#00d892"/>`;
+      if (s?.status === 'prelive') out += `<circle cx="${r.x + lx}" cy="${r.y + ly}" r="2.5" fill="#f5b83d"/>`;
+      for (let k = 0; k < lit(s); k++) out += `<rect x="${r.x + sx + k * (sw + sg)}" y="${r.y + sy}" width="${sw}" height="${sh}" fill="#00d892" fill-opacity="0.51"/>`;
+      return out;
+    }).join('');
   }
   function paintNodes() {
     paintSvg();
     if (!ab) return;
-    nodes.forEach((n, i) => {
+    inst.forEach((n, i) => {
       const s = list[i];
-      const on = s?.status === 'online' ? 1 : 0, pre = s?.status === 'prelive' ? 1 : 0;
-      n.on.scaleX = n.on.scaleY = on;
-      n.pre.scaleX = n.pre.scaleY = pre;
-      n.bar.scaleX = s?.hours_30d ? Math.max(0.02, s.hours_30d / maxH) : 0;
+      if (!n.on || !n.pre) return;
+      n.on.scaleX = n.on.scaleY = s?.status === 'online' ? 1 : 0;
+      n.pre.scaleX = n.pre.scaleY = s?.status === 'prelive' ? 1 : 0;
+      const k = lit(s);
+      n.mi.forEach((m, j) => { m.scaleX = m.scaleY = j < k ? 1 : 0; });
     });
   }
 
@@ -665,9 +736,9 @@ function startHero(hero: HTMLElement) {
     pending = false;
     if (!rt || !ab || !renderer) return;
     if (!visible || document.hidden) return;   // kick() restarts it
-    const tgt = sel >= 0 ? geo.sleds[sel] : null;
+    const tgt = sel >= 0 ? rects[sel] : null;
     const moving = Math.abs(cur.s - (tgt ? 1 : 0)) > 0.002
-      || (!!tgt && (Math.abs(cur.x - tgt[0]) > 0.1 || Math.abs(cur.y - tgt[1]) > 0.1));
+      || (!!tgt && (Math.abs(cur.x - tgt.x) > 0.1 || Math.abs(cur.y - tgt.y) > 0.1 || Math.abs(cur.h - tgt.h) > 0.1));
     // behind an open console the rack holds still
     const ambient = !reduce.matches && !lean && !con.busy;
     if (moving || t - lastDraw >= 33 || !lastDraw) {
@@ -677,23 +748,36 @@ function startHero(hero: HTMLElement) {
       const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (w && h) {
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-        // the selection glides to its sled
+        // the selection glides to its chassis, growing or shrinking to its height
         const k = 1 - Math.exp(-dt / 0.07);
-        if (tgt) { cur.x += (tgt[0] - cur.x) * (cur.s > 0.02 ? k : 1); cur.y += (tgt[1] - cur.y) * (cur.s > 0.02 ? k : 1); }
+        if (tgt) {
+          const j = cur.s > 0.02 ? k : 1;
+          cur.x += (tgt.x - cur.x) * j; cur.y += (tgt.y - cur.y) * j; cur.w += (tgt.w - cur.w) * j; cur.h += (tgt.h - cur.h) * j;
+        }
         cur.s += ((tgt ? 1 : 0) - cur.s) * k;
-        cur.bar += (((tgt && list[sel]?.hours_30d) ? list[sel]!.hours_30d! / maxH : 0) - cur.bar) * k;
-        selNode.x = cur.x; selNode.y = cur.y; selNode.scaleX = selNode.scaleY = cur.s < 0.02 ? 0 : 1;
-        selBar.scaleX = Math.max(0.001, cur.bar);
-        scanNode.scaleY = ambient ? 1 : 0;
+        FX.sel.x = cur.x; FX.sel.y = cur.y; FX.sel.scaleX = FX.sel.scaleY = cur.s < 0.02 ? 0 : 1;
+        selBox(cur.w, cur.h);
+        FX.scan.scaleY = ambient ? 1 : 0;
         const pulse = ambient ? 0.88 + 0.14 * Math.sin(t / 420) : 1;
         if (ambient) {
-          sm!.advance(dt);
-          nodes.forEach((n, i) => { if (list[i]?.status === 'online') n.on.scaleX = n.on.scaleY = pulse; });
+          sm!.advance(dt); fxSm!.advance(dt);
+          inst.forEach((n, i) => { if (n.on && list[i]?.status === 'online') n.on.scaleX = n.on.scaleY = pulse; });
         }
-        ab.advance(dt);
+        ab.advance(dt); fx!.advance(dt);
         renderer.clear(); renderer.save();
         renderer.align(rt.Fit.contain, rt.Alignment.center, { minX: 0, minY: 0, maxX: w, maxY: h }, ab.bounds);
-        ab.draw(renderer); renderer.restore(); renderer.flush();
+        ab.draw(renderer);
+        // each chassis at its slot (the one out as the console leaves its hole)
+        const rd = renderer, m = mat!;
+        inst.forEach((n, i) => {
+          if (i === slot) return;
+          n.ab.advance(0);
+          rd.save();
+          m.xx = 1; m.xy = 0; m.yx = 0; m.yy = 1; m.tx = rects[i].x; m.ty = rects[i].y;
+          rd.transform(m); n.ab.draw(rd); rd.restore();
+        });
+        fx!.draw(renderer);
+        renderer.restore(); renderer.flush();
         if (!box.classList.contains('rive-on')) box.classList.add('rive-on');
       }
       // Keep it snappy on slow machines: a frame over ~16 ms on average drops
@@ -745,14 +829,16 @@ function startHero(hero: HTMLElement) {
       const rive = (window as unknown as { rive: RiveGlobal }).rive;
       rive.RuntimeLoader.setWasmUrl(wasmUrl);
       rt = await new Promise<RvRuntime>((res) => rive.RuntimeLoader.getInstance(res));
-      const file = await rt.load(new Uint8Array(await bytes));
-      ab = file.artboardByName('Rack');
+      const rf = await rt.load(new Uint8Array(await bytes));
+      file = rf;
+      ab = rf.artboardByName('Rack');
       sm = new rt.StateMachineInstance(ab.stateMachineByName('Rack'), ab);
-      for (let i = 0; i < geo.sleds.length; i++) nodes.push({ on: ab.node(`on${i}`), pre: ab.node(`pre${i}`), bar: ab.node(`bar${i}`) });
-      selNode = ab.node('sel'); selBar = ab.node('selbar'); scanNode = ab.node('scan');
-      conNode = ab.node('con'); holeNode = ab.node('hole');
-      paintNodes(); paintHole();
-      con.attach(rt, file);
+      fx = rf.artboardByName('RackFx');
+      fxSm = new rt.StateMachineInstance(fx.stateMachineByName('Fx'), fx);
+      for (const n of FX_NAMES) FX[n] = fx.node(n);
+      mat = new rt.Mat2D();
+      buildInstances(); paintNodes(); paintHole();
+      con.attach(rt, rf);
       renderer = rt.makeRenderer(canvas, false);
       kick();
     } catch (e) {

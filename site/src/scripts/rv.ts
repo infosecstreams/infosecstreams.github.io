@@ -6,6 +6,8 @@ export interface RvMat { xx: number; xy: number; yx: number; yy: number; tx: num
 export interface RvArtboard {
   bounds: Bounds; advance(dt: number): void; draw(r: RvRenderer): void; node(n: string): RvNode;
   stateMachineByName(n: string): unknown;
+  /** Frees an instance from artboardByName (each call makes a new one). */
+  delete?(): void;
 }
 export interface RvSM { advance(dt: number): void }
 export interface RvRenderer {

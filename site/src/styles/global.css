@@ -87,7 +87,8 @@ input, select, button { font: inherit; color: inherit; }
   .cols .c-hours .sm { display: inline; }
   .cols .c-hours { padding-inline-end: 0.5rem; }
   .term-body { height: 8rem; }
-  .rack-box { width: min(100%, 230px); margin-inline: auto; }
+  /* wide enough for the name plates (they hide under 320px) */
+  .rack-box { width: min(100%, 340px); margin-inline: auto; }
   .top-in { height: auto; flex-wrap: wrap; padding-top: 0.6rem; }
   .top nav { order: 3; flex-basis: 100%; height: 2.6rem; margin-inline: -0.6rem; }
   .langs { margin-inline-start: auto; }
@@ -138,11 +139,13 @@ input, select, button { font: inherit; color: inherit; }
 /* keyboard focus: a ring that hugs the cabinet (rack.json's frame), not the box */
 .rack-box::after { content: ""; position: absolute; inset: var(--ring); border: 1px solid var(--led); border-radius: 3px; opacity: 0; pointer-events: none; }
 .rack-box:focus-visible::after { opacity: 1; }
-/* name plates on the sleds */
-.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 1.5cqw/1 var(--mono); letter-spacing: 0.03em; color: #6c7075; white-space: nowrap; pointer-events: none; z-index: 1; }
-.rack-names span.on { color: var(--bone); }
-.rack-names span.pre { color: var(--silver); }
-@container (max-width: 440px) { .rack-names { display: none; } }
+/* name plates on the chassis, and the hours beside each meter */
+.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 2.9cqw/1 var(--mono); letter-spacing: 0.01em; color: var(--steel); white-space: nowrap; pointer-events: none; z-index: 1; }
+.rack-names .n { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.rack-names .n.on { color: var(--bone); }
+.rack-names .n.pre { color: var(--silver); }
+.rack-names .h { justify-content: flex-end; font-size: 2.1cqw; color: #6c7075; }
+@container (max-width: 320px) { .rack-names { display: none; } }
 .rack-box > svg, .rack-box > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .rack-box canvas { opacity: 0; transition: opacity 0.4s; }
 .rack-box.rive-on canvas { opacity: 1; }

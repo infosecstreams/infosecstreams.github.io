@@ -97,9 +97,9 @@ BAND = U - 2                             # every chassis's top band (a 1U face):
 # Inside a chassis (its own coordinates). The page writes the name and the
 # hours over the plate areas (.rack-names).
 LED_X = 16
-NAME_X, NAME_W = 28, 196
-SEG_X, SEG_Y, SEG_W, SEG_H, SEG_GAP = 236, 9, 7, 6, 2
-HOURS_X, HOURS_W = 326, 40
+NAME_X, NAME_W = 28, 192
+SEG_X, SEG_Y, SEG_W, SEG_H, SEG_GAP = 228, 9, 7, 6, 2
+HOURS_X, HOURS_W = 316, 42
 DETAIL_X = 372
 CHASSIS_U = {'pizza': 1, 'pizzab': 1, 'storage': 2, 'gpu': 3, 'tower': 4, 'blank': 1, 'more': 1}
 
