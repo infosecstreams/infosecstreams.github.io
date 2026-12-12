@@ -140,7 +140,7 @@ input, select, button { font: inherit; color: inherit; }
 .rack-box::after { content: ""; position: absolute; inset: var(--ring); border: 1px solid var(--led); border-radius: 3px; opacity: 0; pointer-events: none; }
 .rack-box:focus-visible::after { opacity: 1; }
 /* name plates on the chassis, and the hours beside each meter */
-.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 2.9cqw/1 var(--mono); letter-spacing: 0.01em; color: var(--steel); white-space: nowrap; pointer-events: none; z-index: 1; }
+.rack-names span { position: absolute; display: flex; align-items: center; overflow: hidden; font: 500 3cqw/1 var(--mono); letter-spacing: 0.01em; color: var(--steel); white-space: nowrap; pointer-events: none; z-index: 1; }
 .rack-names .n { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
 .rack-names .n.on { color: var(--bone); }
 .rack-names .n.pre { color: var(--silver); }

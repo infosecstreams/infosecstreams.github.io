@@ -53,7 +53,7 @@ function startHero(hero: HTMLElement) {
   const rank = (l: string) => { const k = l.toLowerCase(); let r = ranks.get(k); if (r == null) { r = Math.random(); ranks.set(k, r); } return r; };
   // Pinned: a shared link (?s=) or `open` for someone not in the rack. Kept for the page visit.
   const pinned: string[] = [];
-  let layoutKey = '', pendingLayout = false;
+  let layoutKey = '', pendingLayout = false, statusOk = true;
   const indexOf = (login: string) => list.findIndex((s) => s?.login.toLowerCase() === login.toLowerCase());
   type Detail = { ok: boolean; streamers: Streamer[] };
   document.addEventListener('streams', (e) => onStreams((e as CustomEvent<Detail>).detail));
@@ -63,7 +63,7 @@ function startHero(hero: HTMLElement) {
   // never under an open console: then it waits until the console closes.
   function relayout() {
     pendingLayout = false;
-    layoutKey = liveKey(all, pinned);
+    layoutKey = liveKey(all, pinned, statusOk);
     slots = layoutRack(all, geo.budget, rank, pinned);
     list = slots.map((x) => x.s);
     rects = slots.map((x) => ({ x: geo.x, y: geo.y0 + x.at * geo.unit, w: geo.w, h: x.u * geo.unit - 2 }));
@@ -77,10 +77,10 @@ function startHero(hero: HTMLElement) {
     if (con.busy) pendingLayout = true; else relayout();
   }
   function onStreams(d: Detail) {
-    all = d.streamers;
+    all = d.streamers; statusOk = d.ok;
     maxH = Math.max(1, ...all.map((s) => s.hours_30d ?? 0));
     if (deep && all.some((s) => s.login.toLowerCase() === deep) && !pinned.includes(deep)) pinned.push(deep);
-    if (!slots.length || liveKey(all, pinned) !== layoutKey) {
+    if (!slots.length || liveKey(all, pinned, statusOk) !== layoutKey) {
       if (con.busy) pendingLayout = true; else relayout();
     }
     // the same streamers, new figures

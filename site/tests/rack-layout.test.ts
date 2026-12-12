@@ -89,3 +89,9 @@ test('liveKey ignores hours changes', () => {
   assert.notEqual(liveKey(a, []), liveKey(mk(10, { s2: 'online' }), []));
   assert.notEqual(liveKey(a, []), liveKey(a, ['s5']));
 });
+
+test('liveKey changes when status data recovers', () => {
+  // a failed first fetch reports everyone offline; a later good one with nobody live must still lay out again
+  const failed = mk(10).map((x) => ({ ...x, hours_30d: undefined }));
+  assert.notEqual(liveKey(failed, [], false), liveKey(mk(10), [], true));
+});

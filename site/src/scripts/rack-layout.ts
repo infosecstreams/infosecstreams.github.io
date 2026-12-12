@@ -74,8 +74,11 @@ export function layoutRack<T extends Rackable>(all: T[], budget: number, rank: (
   return items.map((it) => { const sl: Slot<T> = { ...it, u: UNITS[it.type], at }; at += sl.u; return sl; });
 }
 
-/** Changes only when who is live or getting ready changes, or someone is pinned: when to lay the rack out again. */
-export function liveKey(all: Rackable[], pinned: string[]): string {
+/** Changes only when who is live or getting ready changes, someone is pinned,
+ * or the status data comes back after a failed fetch (ok: whether it was
+ * real; a failed one lists everyone offline without hours): when to lay the
+ * rack out again. */
+export function liveKey(all: Rackable[], pinned: string[], ok = true): string {
   const on = all.filter((s) => s.status !== 'offline').map((s) => `${key(s.login)}:${s.status}`).sort();
-  return `${pinned.map(key).join(',')}|${on.join(',')}`;
+  return `${ok ? 1 : 0}|${pinned.map(key).join(',')}|${on.join(',')}`;
 }
